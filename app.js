@@ -161,17 +161,17 @@ function logosOf(x){
     return u ? `<img src="${esc(u)}"${alt} alt="${esc(initials(n))}" loading="lazy" referrerpolicy="no-referrer">` : `<span class="ini">${esc(initials(n))}</span>`; };
   return `<div class="logos">${one(p[0],x.g1)}${one(p[1],x.g2)}</div>`;
 }
-addEventListener('error',e=>{ const i=e.target; if(i && i.tagName==='IMG' && i.closest && i.closest('.logos')){
+addEventListener('error',e=>{ const i=e.target; if(i && i.tagName==='IMG' && i.closest && i.closest('.logos,.mteam')){
     if(i.dataset.alt && !i.dataset.tried){ i.dataset.tried='1'; i.src=i.dataset.alt; return; }   // coba logo cadangan dulu
     const s=document.createElement('span'); s.className='ini'; s.textContent=i.alt; i.replaceWith(s); } },true);
 
 function row(x){
-  const live = isLive(x);
-  return `<div class="match ${live?'live':''}">
+  const live = isLive(x), tap = live && (x.s==='bola'||x.s==='basket');
+  return `<div class="match ${live?'live':''}${tap?' tap':''}"${tap?` data-mid="${esc(x.eid||x.id)}" tabindex="0" role="link"`:''}>
     <div class="time">${live?'LIVE':x.tba?'TBA':fmtTime(x.at)}</div>
     ${logosOf(x)}
     <div class="info"><strong>${live?'<span class="badge">LIVE</span>':''}${esc(x.t)}</strong>
-    <span class="muted">${esc([x.l,x.r].filter(Boolean).join(' · '))}</span></div>
+    <span class="muted">${esc([x.l,x.r].filter(Boolean).join(' · '))}</span>${tap?'<span class="hint">Lihat skor &amp; susunan pemain ›</span>':''}</div>
     <button class="watch" data-id="${x.id}">Tonton</button></div>`;
 }
 function grouped(list,msg){
@@ -288,6 +288,17 @@ function pageProfile(){
 
 /* ===== Router ===== */
 function render(keep){
+  const mm = location.hash.match(/^#match\/([\w.-]+)$/);
+  if(!mm) stopMatchPoll();
+  if(mm){
+    if(keep && $('#mwrap')) return;              // halaman detail memperbarui dirinya sendiri
+    const x = MATCHES.find(v=>String(v.eid||v.id)===mm[1]);
+    document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',!!x && a.dataset.k===x.s));
+    $('#app').innerHTML = pageMatch(x);
+    if(!keep) scrollTo(0,0);
+    if(x) startMatchPoll(x);
+    return;
+  }
   const k = (location.hash.slice(1) in SPORTS) ? location.hash.slice(1) : 'home';
   document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',a.dataset.k===k));
   $('#app').innerHTML = k==='home'?pageHome():k==='profil'?pageProfile():pageSport(k);
@@ -330,7 +341,9 @@ $('#app').addEventListener('change',e=>{
     if(f.l!=='Semua' && f.d==='all') loadFullLeague(f.l);
   }
 });
+$('#app').addEventListener('keydown',e=>{ if(e.key==='Enter'){ const mt=e.target.closest && e.target.closest('.match[data-mid]'); if(mt && e.target===mt) location.hash='#match/'+mt.dataset.mid; } });
 $('#app').addEventListener('click',e=>{
+  const mt = e.target.closest('.match[data-mid]'); if(mt){ location.hash = '#match/'+mt.dataset.mid; return; }   // laga live: buka detail dulu (Tonton ada di bawahnya)
   const w = e.target.closest('.watch'); if(w) return openPlayer(+w.dataset.id);
   const c = e.target.closest('.chip');
   if(c){
@@ -440,7 +453,7 @@ function toRow(e,[s,l,r,p,dur]){
   const h = cs.find(x=>x.homeAway==='home'), a = cs.find(x=>x.homeAway==='away');
   const team = (s==='bola'||s==='basket') && h && a && h.team && a.team;
   return {g1: team ? teamLogo(h.team,s) : '', g2: team ? teamLogo(a.team,s) : '', s,l,r,
-    t: team ? h.team.displayName+' vs '+a.team.displayName : e.name, at:Date.parse(e.date), d:dur*36e5, tba:false, u:'',
+    t: team ? h.team.displayName+' vs '+a.team.displayName : e.name, at:Date.parse(e.date), d:dur*36e5, tba:false, u:'', p,
     st:(e.status&&e.status.type&&e.status.type.state)||''};
 }
 /* Semua kompetisi di FEEDS menggunakan loader yang sama; full=true meminta seluruh rentang HORIZON. */
