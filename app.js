@@ -103,6 +103,7 @@ let history = store.get('history',[]);
 let profile = store.get('profile',{name:'Penonton'});
 let filter = {};
 let lastLive = 0, feedFail = false, feedWhy = '';
+const FEED_STATE = {}, FEED_STORE = {}, loadInfo = {busy:false, done:0, total:0};   // status muat jadwal per liga
 const esc = s => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $ = s => document.querySelector(s);
 
@@ -120,7 +121,7 @@ $('#nav').innerHTML = Object.entries(SPORTS).filter(([k,v])=>!v.hide).map(([k,v]
   `<a href="#${k}" data-k="${k}"><span>${v.i}</span>${v.n}</a>`).join('');
 
 /* ===== Komponen ===== */
-const alive = x => x.st ? x.st!=='post' : Date.now() < x.at + x.d;
+const alive = x => x.st ? (x.st!=='post' && !(x.st==='pre' && Date.now() > x.at + 8*36e5)) : Date.now() < x.at + x.d;
 const isLive = x => !x.tba && (x.st ? x.st==='in' : Date.now() >= x.at && Date.now() < x.at + x.d);
 const dkey = t => new Date(t).toLocaleDateString('en-CA');
 const fmtTime = t => new Date(t).toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'}).replace('.',':');
@@ -156,10 +157,13 @@ function logoFor(name){
 const initials = n => String(n).split(/\s+/).filter(Boolean).map(w=>w[0]).join('').slice(0,3).toUpperCase();
 function logosOf(x){
   const p = x.t.split(' vs '); if(p.length!==2) return '';
-  const one = (n,u) => { u = u || logoFor(n); return u ? `<img src="${esc(u)}" alt="${esc(initials(n))}" loading="lazy" referrerpolicy="no-referrer">` : `<span class="ini">${esc(initials(n))}</span>`; };
+  const one = (n,u) => { const own = logoFor(n); u = u || own; const alt = own && own!==u ? ` data-alt="${esc(own)}"` : '';
+    return u ? `<img src="${esc(u)}"${alt} alt="${esc(initials(n))}" loading="lazy" referrerpolicy="no-referrer">` : `<span class="ini">${esc(initials(n))}</span>`; };
   return `<div class="logos">${one(p[0],x.g1)}${one(p[1],x.g2)}</div>`;
 }
-addEventListener('error',e=>{ const i=e.target; if(i && i.tagName==='IMG' && i.closest && i.closest('.logos')){ const s=document.createElement('span'); s.className='ini'; s.textContent=i.alt; i.replaceWith(s); } },true);
+addEventListener('error',e=>{ const i=e.target; if(i && i.tagName==='IMG' && i.closest && i.closest('.logos')){
+    if(i.dataset.alt && !i.dataset.tried){ i.dataset.tried='1'; i.src=i.dataset.alt; return; }   // coba logo cadangan dulu
+    const s=document.createElement('span'); s.className='ini'; s.textContent=i.alt; i.replaceWith(s); } },true);
 
 function row(x){
   const live = isLive(x);
@@ -234,10 +238,15 @@ function pageHome(){
     <div class="stat"><b>3</b>Tekan Tonton. Riwayat Anda tersimpan di Profil.</div></div>
     <p class="foot">Developed by Ahmad Padilah</p>`;
 }
+const pool0 = p => p.length>0;
 function emptyMsg(k,f,all){
   const pool = f.l==='Semua' ? all : all.filter(x=>x.l===f.l);
   const nxt = pool.filter(x=>x.at>=Date.now()).sort((a,b)=>a.at-b.at)[0];
   const what = FNAME[f.d] || '';
+  const st = f.l!=='Semua' ? FEED_STATE[f.l] : '';
+  if(!pool0(pool) && st==='loading') return 'Sedang memuat jadwal lengkap '+f.l+'…';
+  if(!pool0(pool) && st==='fail') return 'Jadwal '+f.l+' belum bisa dimuat dari sumber (cek koneksi internet lalu buka ulang).';
+  if(!pool0(pool) && st==='empty') return 'Jadwal '+f.l+' belum dirilis oleh penyelenggara. Akan muncul otomatis begitu tersedia.';
   let m = 'Tidak ada pertandingan'+(what?' '+what:'')+(f.l!=='Semua'?' di '+f.l:'')+'.';
   if(nxt) m += ' Pertandingan berikutnya: '+nxt.t+', '+fmtDay(nxt.at)+'.';
   else if(f.l!=='Semua' && LNOTE[f.l]) m += ' '+LNOTE[f.l];
@@ -257,8 +266,9 @@ function pageSport(k){
     <div class="chips">${[['all','Semua tanggal'],['today','Hari ini'],['tom','Besok'],['week','Minggu ini'],['next','Minggu depan']].map(([v,t])=>chip(t,`data-d="${v}"`,f.d===v)).join('')}</div>
     <select id="lg" class="sel" aria-label="Pilih liga">${['Semua',...leagues].map(l=>`<option value="${esc(l)}" ${l===f.l?'selected':''}>${l==='Semua'?'Semua liga':esc(l)}</option>`).join('')}</select>
     <p class="muted small">${total} pertandingan${f.l==='Semua'?' dari semua liga':''}</p>
+    ${f.l!=='Semua' && list.length ? `<p class="muted small">Jadwal ${esc(f.l)}: ${all.filter(x=>x.l===f.l).length} laga, ${new Date(Math.min(...all.filter(x=>x.l===f.l).map(x=>x.at))).toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric'})} – ${new Date(Math.max(...all.filter(x=>x.l===f.l).map(x=>x.at))).toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric'})} · ${FEED_STORE[f.l]&&FEED_STORE[f.l].size?'langsung dari sumber':'jadwal cadangan'+(FEED_ERR[f.l]?' (sumber langsung gagal: '+FEED_ERR[f.l]+')':loadInfo.busy?' (sedang memuat jadwal lengkap…)':FEED_STATE[f.l]==='loading-full'?' (sedang memuat semua tanggal sampai akhir musim…)':' (sumber langsung tidak mengembalikan jadwal)')}</p>`:''}
     ${grouped(shown, emptyMsg(k,f,all))}
-    <p class="foot small">${lastLive?'Jadwal diperbarui otomatis pukul '+fmtTime(lastLive):(feedFail?'Sumber jadwal blog gagal dimuat ('+feedWhy+'). Menampilkan jadwal cadangan per '+SNAPSHOT+', link Tonton belum per laga.':'Jadwal per '+SNAPSHOT)}</p>`;
+    <p class="foot small">${loadInfo.busy?'Memuat jadwal lengkap sampai akhir musim… ('+loadInfo.done+'/'+loadInfo.total+' liga)<br>':''}${lastLive?'Jadwal lengkap diperbarui otomatis pukul '+fmtTime(lastLive):(feedFail?'Sumber jadwal blog gagal dimuat ('+feedWhy+'). Menampilkan jadwal cadangan per '+SNAPSHOT+', link Tonton belum per laga.':'Jadwal per '+SNAPSHOT)}</p>`;
 }
 function leaguesOf(k){ return [...new Set([...(LEAGUES[k]||[]), ...MATCHES.filter(x=>x.s===k).map(x=>x.l)])]; }
 function pageProfile(){
@@ -290,14 +300,45 @@ function render(keep){
 addEventListener('hashchange',()=>render());
 
 /* ===== Interaksi (delegasi) ===== */
+const FULL_LOADS = new Map();
+/* Muat semua tanggal untuk liga mana pun di FEEDS, bukan hanya Premier League/La Liga.
+   Pemanggilan yang bersamaan untuk liga yang sama memakai satu proses yang sama. */
+async function loadFullLeague(name){
+  const feed=FEEDS.find(x=>x[1]===name);
+  if(!feed) return;
+  if(FULL_LOADS.has(name)) return FULL_LOADS.get(name);
+  FEED_STATE[name]='loading-full'; render(true);
+  const task=(async()=>{
+    try {
+      await loadFeed(feed,true);
+    } catch(err) {
+      FEED_ERR[name]=String(err && err.message || err || 'gagal memuat jadwal');
+    } finally {
+      const count=(FEED_STORE[name]&&FEED_STORE[name].size)||0;
+      FEED_STATE[name]=count?'ok':(MATCHES.some(x=>x.l===name)?'fallback':'fail');
+      FULL_LOADS.delete(name);
+      render(true);
+    }
+  })();
+  FULL_LOADS.set(name,task);
+  return task;
+}
 $('#app').addEventListener('change',e=>{
-  if(e.target.id==='lg'){ const k=location.hash.slice(1); const f=filter[k]||(filter[k]={l:'Semua',d:'all'}); f.l=e.target.value; f.n=0; render(true); }
+  if(e.target.id==='lg'){
+    const k=location.hash.slice(1), f=filter[k]||(filter[k]={l:'Semua',d:'all'});
+    f.l=e.target.value; f.n=0; render(true);
+    if(f.l!=='Semua' && f.d==='all') loadFullLeague(f.l);
+  }
 });
 $('#app').addEventListener('click',e=>{
   const w = e.target.closest('.watch'); if(w) return openPlayer(+w.dataset.id);
   const c = e.target.closest('.chip');
-  if(c){ const k=location.hash.slice(1); const f=filter[k]||(filter[k]={l:'Semua',d:'all'});
-    if(c.dataset.league!==undefined) f.l=c.dataset.league; else { f.d=c.dataset.d; } f.n=0; render(true); }
+  if(c){
+    const k=location.hash.slice(1), f=filter[k]||(filter[k]={l:'Semua',d:'all'});
+    if(c.dataset.league!==undefined) f.l=c.dataset.league; else { f.d=c.dataset.d; }
+    f.n=0; render(true);
+    if(f.d==='all' && f.l!=='Semua') loadFullLeague(f.l);
+  }
 });
 
 /* ===== Tombol Tonton: langsung masuk ke halaman siaran (link diatur di data.js) ===== */
@@ -316,7 +357,7 @@ const sameTeam = (a,b) => { const ta=tok(a), tb=tok(b); if(ta.join(' ')===tb.joi
   const ka=ta.filter(w=>w.length>=4&&!STOP.has(w)), kb=tb.filter(w=>w.length>=4&&!STOP.has(w)); return ka.some(w=>kb.includes(w)); };
 function blogLink(x){
   const p = x.t.split(' vs '); if(p.length!==2) return '';
-  const hit = SHEET_MATCHES.find(b => b.u && Math.abs(b.at-x.at)<36e5*30 && (()=>{ const q=b.t.split(' vs '); return q.length===2 && sameTeam(p[0],q[0]) && sameTeam(p[1],q[1]); })());
+  const hit = SHEET_MATCHES.find(b => b.u && Math.abs(b.at-x.at)<36e5*30 && (()=>{ const q=b.t.split(' vs '); return q.length===2 && ((sameTeam(p[0],q[0]) && sameTeam(p[1],q[1])) || (sameTeam(p[0],q[1]) && sameTeam(p[1],q[0]))); })());
   return hit ? hit.u : '';
 }
 function openPlayer(id){
@@ -329,9 +370,11 @@ function openPlayer(id){
 
 render();
 
-/* ===== Pembaruan otomatis dari sumber langsung =====
-   Berjalan saat file dibuka dari hosting/komputer sendiri. Jika gagal, jadwal cadangan di atas tetap dipakai.
-   Laga yang berstatus selesai hilang, laga baru muncul. MotoGP belum punya sumber langsung (tetap manual). */
+/* ===== Pembaruan otomatis: JADWAL LENGKAP SAMPAI AKHIR MUSIM =====
+   Tiap liga diambil per potongan tanggal (bukan sekali besar) supaya tidak ditolak server dan tidak terpotong.
+   Pertama dibuka: ambil sampai ~14 bulan ke depan (sampai liga berakhir / selama jadwalnya sudah dirilis).
+   Setelah itu: 3 minggu ke depan diperbarui tiap 15 menit, dan semuanya disegarkan penuh tiap 2 jam.
+   Jadwal tampil bertahap per liga, tidak perlu menunggu semua selesai. */
 const FEEDS = [
  ['bola','Premier League','Inggris','soccer/eng.1',2],['bola','La Liga','Spanyol','soccer/esp.1',2],['bola','Serie A','Italia','soccer/ita.1',2],
  ['bola','Bundesliga','Jerman','soccer/ger.1',2],['bola','Ligue 1','Prancis','soccer/fra.1',2],['bola','Liga Champions','Eropa','soccer/uefa.champions',2],
@@ -342,44 +385,137 @@ const FEEDS = [
  ['bola','Championship','Inggris','soccer/eng.2',2],['bola','Liga Europa','Eropa','soccer/uefa.europa',2],['bola','Liga Konferensi','Eropa','soccer/uefa.europa.conf',2],
  ['basket','WNBA','Amerika Serikat','basketball/wnba',2],['basket','NCAA Pria','Amerika Serikat','basketball/mens-college-basketball',2],
  ['basket','NBA','Amerika Serikat','basketball/nba',2.5],['f1','Formula 1 2027','Dunia','racing/f1',2],['ufc','UFC','Amerika Serikat','mma/ufc',3]];
+const HORIZON = 500;                 // jangkauan penuh untuk semua liga/kompetisi di FEEDS
+loadInfo.total = FEEDS.length;
 const ymd = t => new Date(t).toISOString().slice(0,10).replace(/-/g,'');
-async function loadFeed([s,l,r,p,dur]){
-  const c = new AbortController(), to = setTimeout(()=>c.abort(),20000);
-  try{
-    const mk = days => `https://site.api.espn.com/apis/site/v2/sports/${p}/scoreboard?limit=1000&dates=${ymd(Date.now()-864e5)}-${ymd(Date.now()+days*864e5)}`;
-    let res = null;
-    for(const days of [330,90,30]){   // coba sampai akhir musim; kalau ditolak, perpendek
-      try{ res = await fetch(mk(days),{signal:c.signal}); if(res.ok) break; }catch(e){ res = null; if(c.signal.aborted) break; }
-    }
-    if(!res || !res.ok) return false;
-    const ev = (await res.json()).events || []; if(!ev.length) return false;
-    const rows = ev.map(e=>{
-      const cs = ((e.competitions||[])[0]||{}).competitors || [];
-      const h = cs.find(x=>x.homeAway==='home'), a = cs.find(x=>x.homeAway==='away');
-      const team = (s==='bola'||s==='basket') && h && a && h.team && a.team;
-      return {g1: team && h.team.logo || '', g2: team && a.team.logo || '', s,l,r,t: team ? h.team.displayName+' vs '+a.team.displayName : e.name, at:Date.parse(e.date), d:dur*36e5, tba:false, u:'',
-        st:(e.status&&e.status.type&&e.status.type.state)||''};
-    }).filter(x=>x.at && x.st!=='post');
-    for(let i=MATCHES.length-1;i>=0;i--) if(MATCHES[i].s===s && MATCHES[i].l===l) MATCHES.splice(i,1);
-    rows.forEach(x=>{ x.id=++_id; MATCHES.push(x); });
-    return true;
-  }catch(e){ return false; } finally{ clearTimeout(to); }
+const winOf = p => /mens-college/.test(p) ? 10 : /basketball/.test(p) ? 30 : 60;   // lebar potongan (hari)
+function chunksOf(p,from,to){ const w=winOf(p), out=[]; for(let a=from;a<=to;a+=w+1) out.push([a,Math.min(a+w,to)]); return out; }
+async function pool(tasks,n){
+  const res=new Array(tasks.length); let i=0;
+  await Promise.all(Array.from({length:Math.min(n,tasks.length)},async()=>{ while(i<tasks.length){ const k=i++; try{ res[k]=await tasks[k](); }catch(e){ res[k]=null; } } }));
+  return res;
 }
+const FEED_ERR = {};          // slug -> alasan gagal terakhir (ditampilkan di bawah pilihan liga)
+let viaProxy = false;         // kalau sambungan langsung diblokir, pakai perantara publik
+const PROXY = u => 'https://api.allorigins.win/raw?url='+encodeURIComponent(u);
+async function getJson(p,url){
+  const order = viaProxy ? [true,false] : [false,true];
+  let httpFail = false;
+  for(const px of order){
+    const c = new AbortController(), to = setTimeout(()=>c.abort(),12000);
+    try{
+      const r = await fetch(px?PROXY(url):url,{signal:c.signal});
+      if(r.ok){ const j = await r.json(); if(px) viaProxy = true; return {j}; }
+      httpFail = true; FEED_ERR[p] = 'HTTP '+r.status;
+    }catch(e){ FEED_ERR[p] = e && e.name==='AbortError' ? 'timeout (server lambat atau diblokir)' : 'tidak bisa terhubung (diblokir, CORS, atau offline)'; }
+    finally{ clearTimeout(to); }
+  }
+  return {httpFail};
+}
+async function fetchRange(p,a,b){
+  const mk = lim => `https://site.api.espn.com/apis/site/v2/sports/${p}/scoreboard?${lim?'limit=1000&':''}dates=${ymd(Date.now()+a*864e5)}-${ymd(Date.now()+b*864e5)}`;
+  let httpFail = false;
+  for(const lim of [true,false]){
+    const r = await getJson(p,mk(lim));
+    if(r.j){
+      const ev = r.j.events || [];
+      if(ev.length>=900 && b-a>=7){ const m=Math.floor((a+b)/2); const [x,y]=await Promise.all([fetchRange(p,a,m),fetchRange(p,m+1,b)]); return (x||[]).concat(y||[]); }
+      return ev;
+    }
+    if(r.httpFail) httpFail = true; else break;   // gagal jaringan: tidak perlu coba varian lain
+  }
+  if(httpFail && b-a>=14){
+    const m = Math.floor((a+b)/2);
+    const [x,y] = await Promise.all([fetchRange(p,a,m),fetchRange(p,m+1,b)]);
+    return (x===null && y===null) ? null : (x||[]).concat(y||[]);
+  }
+  return null;
+}
+function teamLogo(t,s){
+  if(!t) return '';
+  return t.logo || (t.logos && t.logos[0] && t.logos[0].href) || (s==='bola' && t.id ? `https://a.espncdn.com/i/teamlogos/soccer/500/${t.id}.png` : '');
+}
+function toRow(e,[s,l,r,p,dur]){
+  const cs = ((e.competitions||[])[0]||{}).competitors || [];
+  const h = cs.find(x=>x.homeAway==='home'), a = cs.find(x=>x.homeAway==='away');
+  const team = (s==='bola'||s==='basket') && h && a && h.team && a.team;
+  return {g1: team ? teamLogo(h.team,s) : '', g2: team ? teamLogo(a.team,s) : '', s,l,r,
+    t: team ? h.team.displayName+' vs '+a.team.displayName : e.name, at:Date.parse(e.date), d:dur*36e5, tba:false, u:'',
+    st:(e.status&&e.status.type&&e.status.type.state)||''};
+}
+/* Semua kompetisi di FEEDS menggunakan loader yang sama; full=true meminta seluruh rentang HORIZON. */
+async function loadFeed(feed,full){
+  const [s,l,r,p] = feed;
+  if(!FEED_STATE[l]) FEED_STATE[l]='loading';
+  const lists = await pool(chunksOf(p,-1,full?HORIZON:21).map(([a,b])=>()=>fetchRange(p,a,b)),4);
+  if(!lists.some(x=>x!==null)){ FEED_ERR[l]=FEED_ERR[p]; if(FEED_STATE[l]==='loading') FEED_STATE[l]='fail'; return false; }
+  const store = FEED_STORE[l] || (FEED_STORE[l]=new Map());
+  lists.forEach(ev=>(ev||[]).forEach(e=>{
+    const key = e.id || (e.date+'|'+e.name), row = toRow(e,feed);
+    if(!row.at || row.st==='post'){ store.delete(key); return; }
+    const old = store.get(key); row.id = old ? old.id : ++_id; row.eid = key; store.set(key,row);
+  }));
+  // Jangan buang jadwal cadangan hanya karena feed mengembalikan sebagian laga.
+  const fallback = MATCHES.filter(x=>x.s===s && x.l===l && !x.eid);
+  const liveRows = [...store.values()];
+  const sameFixture = (a,b) => {
+    if(!a || !b || !a.t || !b.t || Math.abs(a.at-b.at)>36e5*30) return false;
+    const pa=a.t.split(' vs '), pb=b.t.split(' vs ');
+    if(pa.length!==2 || pb.length!==2) return norm(a.t)===norm(b.t);
+    return (sameTeam(pa[0],pb[0])&&sameTeam(pa[1],pb[1])) || (sameTeam(pa[0],pb[1])&&sameTeam(pa[1],pb[0]));
+  };
+  // Hanya ganti fallback kalau sumber langsung mengembalikan setidaknya sebanyak data cadangan.
+  if(liveRows.length && liveRows.length>=fallback.length){
+    for(let i=MATCHES.length-1;i>=0;i--) if(MATCHES[i].s===s && MATCHES[i].l===l && !MATCHES[i].eid) MATCHES.splice(i,1);
+  }
+  liveRows.forEach(x=>{
+    const duplicate=MATCHES.some(y=>y.s===s && y.l===l && sameFixture(y,x));
+    if(!duplicate) MATCHES.push(x);
+  });
+  FEED_STATE[l] = store.size ? 'ok' : (fallback.length ? 'fallback' : 'empty');
+  syncBlog();
+  return true;
+}
+let renderTimer = 0;
+function renderSoon(){ clearTimeout(renderTimer); renderTimer = setTimeout(softRender,800); }
 function softRender(){
   const typing = document.activeElement && document.activeElement.tagName==='INPUT';
   if(location.hash!=='#profil' && !typing) render(true);
 }
+let refreshN = 0;
 async function refresh(){
-  const ok = await Promise.all(FEEDS.map(loadFeed));
-  if(ok.some(Boolean)) lastLive = Date.now();
+  if(loadInfo.busy) return;
+  const full = refreshN++ % 8 === 0;
+  loadInfo.busy = full; loadInfo.done = 0;
+  let any = false;
+  await pool(FEEDS.map(f=>async()=>{ const ok = await loadFeed(f,full); if(ok) any = true; loadInfo.done++; renderSoon(); }),3);
+  loadInfo.busy = false;
+  if(any) lastLive = Date.now();
   softRender();
 }
 const SHEET = typeof SHEET_URL!=='undefined' ? SHEET_URL : '';
 const FROM_BLOG = SHEET && typeof SCHEDULE_FROM!=='undefined' && SCHEDULE_FROM==='blog';
 const LIVE_FEED = !CUSTOM_MODE && !FROM_BLOG && !(typeof USE_LIVE_FEED!=='undefined' && USE_LIVE_FEED===false);
-if(LIVE_FEED){ refresh();
-setInterval(refresh,900000); }   // ambil data baru tiap 5 menit
+if(LIVE_FEED){ refresh(); setInterval(refresh,900000); }   // tiap 15 menit
 setInterval(softRender,60000); // sembunyikan laga selesai tiap 1 menit
+
+/* Laga yang ada di blog Anda tapi tidak ada di jadwal liga otomatis ikut ditampilkan (lengkap dengan link-nya) */
+function syncBlog(){
+  if(!LIVE_FEED || !SHEET_MATCHES.length) return;
+  for(let i=MATCHES.length-1;i>=0;i--) if(MATCHES[i].blog) MATCHES.splice(i,1);
+  const byDay = new Map();
+  MATCHES.forEach(x=>{ const k=Math.floor(x.at/864e5); (byDay.get(k)||byDay.set(k,[]).get(k)).push(x); });
+  const near = b => { const k=Math.floor(b.at/864e5); return [k-1,k,k+1].flatMap(d=>byDay.get(d)||[]).filter(x=>x.s===b.s && Math.abs(x.at-b.at)<36e5*30); };
+  SHEET_MATCHES.forEach(b=>{
+    if(!alive(b)) return;
+    const p = b.t.split(' vs ');
+    const c = near(b);
+    const dup = p.length===2 ? c.some(x=>{ const q=x.t.split(' vs '); return q.length===2 && ((sameTeam(p[0],q[0])&&sameTeam(p[1],q[1])) || (sameTeam(p[0],q[1])&&sameTeam(p[1],q[0]))); })
+                             : (b.s!=='motogp' || c.length>0);
+    if(dup) return;
+    MATCHES.push(Object.assign({},b,{id:++_id,blog:true}));
+  });
+}
 
 /* ===== Sumber jadwal: web blog Anda (SHEET_URL di data.js) =====
    Membaca data yang sama dengan blog: type, category, team1, team2, datetime, timezone, links.
@@ -419,7 +555,7 @@ async function loadSheet(){
     if(!res.ok) throw 'server membalas HTTP '+res.status;
     const j = await res.json(); const rows = Array.isArray(j) ? j : (j.data||j.rows||[]);
     const ms = rows.map(rowToMatch).filter(Boolean); if(!ms.length) throw 'data terbaca tetapi tidak ada laga yang cocok';
-    SHEET_MATCHES = ms;
+    SHEET_MATCHES = ms; syncBlog();
     if(FROM_BLOG){ MATCHES.length = 0; Object.keys(LEAGUES).forEach(k=>LEAGUES[k]=[]); ms.forEach(x=>{ x.id=++_id; MATCHES.push(x); }); lastLive = Date.now(); }
     feedFail = false;
   }catch(e){ if(FROM_BLOG && !lastLive){ feedFail = true; feedWhy = typeof e==='string' ? e : 'data bukan JSON yang valid'; } }
