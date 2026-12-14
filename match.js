@@ -15,8 +15,8 @@ function pageMatch(x){
   return `<div id="mwrap">
     <a class="mback" href="#${esc(x.s)}">← Kembali</a>
     <div id="mhead">${mHead(x,null)}</div>
-    <div id="mbody">${hasData ? '<div class="empty">Memuat skor &amp; susunan pemain…</div>'
-      : '<div class="empty">Data skor langsung &amp; susunan pemain untuk laga ini belum tersedia. Kamu tetap bisa menontonnya lewat tombol di bawah.</div>'}</div>
+    <div id="mbody">${hasData ? '<div class="empty">Memuat detail pertandingan…</div>'
+      : '<div class="empty">Data skor &amp; susunan pemain untuk laga ini belum tersedia. Kamu tetap bisa menontonnya lewat tombol di bawah.</div>'}</div>
     <button class="watch mwatch" data-id="${x.id}">Tonton ${esc(p[0]||'')}${p[1]?' vs '+esc(p[1]):''}</button>
   </div>`;
 }
@@ -31,7 +31,7 @@ function mHead(x,d){
   };
   const live = d ? d.state==='in' : isLive(x);
   const sc = d && d.teams[0] && d.teams[0].score!=='' && d.teams[1].score!=='' ? `${esc(d.teams[0].score)} <i>-</i> ${esc(d.teams[1].score)}` : 'vs';
-  const st = d ? (d.state==='post' ? 'Selesai' : d.state==='pre' ? 'Belum mulai · '+fmtTime(x.at) : (d.clock || d.detail || 'Berlangsung')) : 'LIVE';
+  const st = d ? (d.state==='post' ? 'Selesai' : d.state==='pre' ? 'Belum mulai · '+fmtDay(x.at)+' · '+fmtTime(x.at) : (d.clock || d.detail || 'Berlangsung')) : (isLive(x) ? 'LIVE' : x.tba ? fmtDay(x.at) : fmtDay(x.at)+' · '+fmtTime(x.at));
   return `<div class="mscore">
     <div class="muted small mleague">${esc([x.l,x.r].filter(Boolean).join(' · '))}</div>
     <div class="mrow">${side(0,p[0]||'')}<div class="mnum">${sc}</div>${side(1,p[1]||'')}</div>
