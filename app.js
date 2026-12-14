@@ -166,12 +166,12 @@ addEventListener('error',e=>{ const i=e.target; if(i && i.tagName==='IMG' && i.c
     const s=document.createElement('span'); s.className='ini'; s.textContent=i.alt; i.replaceWith(s); } },true);
 
 function row(x){
-  const live = isLive(x), tap = live && (x.s==='bola'||x.s==='basket');
+  const live = isLive(x), tap = (x.s==='bola'||x.s==='basket');   // semua laga bola & basket punya halaman detail
   return `<div class="match ${live?'live':''}${tap?' tap':''}"${tap?` data-mid="${esc(x.eid||x.id)}" tabindex="0" role="link"`:''}>
     <div class="time">${live?'LIVE':x.tba?'TBA':fmtTime(x.at)}</div>
     ${logosOf(x)}
     <div class="info"><strong>${live?'<span class="badge">LIVE</span>':''}${esc(x.t)}</strong>
-    <span class="muted">${esc([x.l,x.r].filter(Boolean).join(' · '))}</span>${tap?'<span class="hint">Lihat skor &amp; susunan pemain ›</span>':''}</div>
+    <span class="muted">${esc([x.l,x.r].filter(Boolean).join(' · '))}</span>${tap?`<span class="hint">${live?'Lihat skor &amp; susunan pemain ›':'Lihat detail &amp; susunan pemain ›'}</span>`:''}</div>
     <button class="watch" data-id="${x.id}">Tonton</button></div>`;
 }
 function grouped(list,msg){
@@ -343,7 +343,7 @@ $('#app').addEventListener('change',e=>{
 });
 $('#app').addEventListener('keydown',e=>{ if(e.key==='Enter'){ const mt=e.target.closest && e.target.closest('.match[data-mid]'); if(mt && e.target===mt) location.hash='#match/'+mt.dataset.mid; } });
 $('#app').addEventListener('click',e=>{
-  const mt = e.target.closest('.match[data-mid]'); if(mt){ location.hash = '#match/'+mt.dataset.mid; return; }   // laga live: buka detail dulu (Tonton ada di bawahnya)
+  const mt = e.target.closest('.match[data-mid]'); if(mt){ location.hash = '#match/'+mt.dataset.mid; return; }   // semua laga bola/basket: buka detail dulu (Tonton ada di bawahnya)
   const w = e.target.closest('.watch'); if(w) return openPlayer(+w.dataset.id);
   const c = e.target.closest('.chip');
   if(c){
