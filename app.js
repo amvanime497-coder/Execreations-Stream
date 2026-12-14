@@ -409,16 +409,17 @@ async function pool(tasks,n){
   return res;
 }
 const FEED_ERR = {};          // slug -> alasan gagal terakhir (ditampilkan di bawah pilihan liga)
-let viaProxy = false;         // kalau sambungan langsung diblokir, pakai perantara publik
+let viaMode = 'direct';       // jalur yang terakhir berhasil: direct -> own (/api/espn) -> public (perantara publik)
 const PROXY = u => 'https://api.allorigins.win/raw?url='+encodeURIComponent(u);
+const OWN = u => '/api/espn?url='+encodeURIComponent(u);
 async function getJson(p,url){
-  const order = viaProxy ? [true,false] : [false,true];
+  const order = [viaMode].concat(['direct','own','public'].filter(m=>m!==viaMode));
   let httpFail = false;
-  for(const px of order){
+  for(const m of order){
     const c = new AbortController(), to = setTimeout(()=>c.abort(),12000);
     try{
-      const r = await fetch(px?PROXY(url):url,{signal:c.signal});
-      if(r.ok){ const j = await r.json(); if(px) viaProxy = true; return {j}; }
+      const r = await fetch(m==='direct'?url : m==='own'?OWN(url) : PROXY(url),{signal:c.signal});
+      if(r.ok){ const j = await r.json(); viaMode = m; return {j}; }
       httpFail = true; FEED_ERR[p] = 'HTTP '+r.status;
     }catch(e){ FEED_ERR[p] = e && e.name==='AbortError' ? 'timeout (server lambat atau diblokir)' : 'tidak bisa terhubung (diblokir, CORS, atau offline)'; }
     finally{ clearTimeout(to); }
