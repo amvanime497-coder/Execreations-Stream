@@ -1,21 +1,13 @@
 {
   "functions": {
-    "api/*.js": {
-      "maxDuration": 30
-    }
+    "api/*.js": { "maxDuration": 30 }
   },
   "headers": [
     {
       "source": "/adguard-dns.mobileconfig",
       "headers": [
-        {
-          "key": "Content-Type",
-          "value": "application/x-apple-aspen-config"
-        },
-        {
-          "key": "Content-Disposition",
-          "value": "attachment; filename=adguard-dns.mobileconfig"
-        }
+        { "key": "Content-Type", "value": "application/x-apple-aspen-config" },
+        { "key": "Content-Disposition", "value": "attachment; filename=adguard-dns.mobileconfig" }
       ]
     }
   ]
