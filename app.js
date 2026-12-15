@@ -362,6 +362,20 @@ function openPlayer(id){
   if(u) window.open(u,'_blank','noopener');
 }
 
+/* Super League: tampilkan dulu jadwal yang tersimpan dari kunjungan sebelumnya, lalu diperbarui di belakang layar */
+const SL_CACHE = 'superleague-v1';
+if(!(typeof CUSTOM_SCHEDULE!=='undefined' && CUSTOM_SCHEDULE.length)){
+  try{
+    const rows = JSON.parse(localStorage.getItem(SL_CACHE)||'[]').filter(x=>x.at+x.d>Date.now());
+    if(rows.length){
+      const map = FEED_STORE['Super League'] = new Map();
+      for(let i=MATCHES.length-1;i>=0;i--) if(MATCHES[i].l==='Super League') MATCHES.splice(i,1);
+      rows.forEach(x=>{ x.id=++_id; map.set(x.eid,x); MATCHES.push(x); });
+      FEED_STATE['Super League']='ok';
+    }
+  }catch(e){}
+}
+
 render();
 
 /* ===== Pembaruan otomatis: JADWAL LENGKAP SAMPAI AKHIR MUSIM =====
@@ -469,7 +483,7 @@ async function loadFeed(feed,full){
   let espnOk = srv>0;
   // 2) Jadwal musim penuh langsung dari ESPN (rentang tanggal, seperti Premier League): SELALU dijalankan saat muat penuh
   //    supaya semua liga (Super League, J1, MLS, Saudi, dll) lengkap sampai akhir musim; saat muat ringan hanya jika server kosong.
-  if(full || !srv){
+  if(!srv || (full && p!=='soccer/idn.1')){
     const lists = await pool(chunksOf(p,-1,full?HORIZON:21).map(([a,b])=>()=>fetchRange(p,a,b)),4);
     if(lists.some(x=>x!==null)) espnOk = true;
     lists.forEach(ev=>(ev||[]).forEach(e=>{
@@ -497,6 +511,10 @@ async function loadFeed(feed,full){
   if(liveRows.length && liveRows.length>=fallback.length){
     for(let i=MATCHES.length-1;i>=0;i--) if(MATCHES[i].s===s && MATCHES[i].l===l && !MATCHES[i].eid) MATCHES.splice(i,1);
   }
+  if(p==='soccer/idn.1' && liveRows.length){
+    for(let i=MATCHES.length-1;i>=0;i--) if(MATCHES[i].l===l && MATCHES[i].eid) MATCHES.splice(i,1);
+    try{ localStorage.setItem(SL_CACHE,JSON.stringify(liveRows)); }catch(e){}
+  }
   liveRows.forEach(x=>{
     const duplicate=MATCHES.some(y=>y.s===s && y.l===l && sameFixture(y,x));
     if(!duplicate) MATCHES.push(x);
@@ -517,7 +535,7 @@ async function refresh(){
   const full = refreshN++ % 8 === 0;
   loadInfo.busy = full; loadInfo.done = 0;
   let any = false;
-  await pool(FEEDS.filter(f=>!STATIC_LEAGUES.has(f[1])).map(f=>async()=>{ const ok = await loadFeed(f,full); if(ok) any = true; loadInfo.done++; renderSoon(); }),3);
+  await pool(FEEDS.filter(f=>!STATIC_LEAGUES.has(f[1])).sort((a,b)=>(b[3]==='soccer/idn.1')-(a[3]==='soccer/idn.1')).map(f=>async()=>{ const ok = await loadFeed(f,full); if(ok) any = true; loadInfo.done++; renderSoon(); }),3);
   loadInfo.busy = false;
   if(any) lastLive = Date.now();
   softRender();
