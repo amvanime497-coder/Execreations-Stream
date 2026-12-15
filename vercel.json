@@ -1,17 +1,9 @@
 {
-  "framework": null,
-  "outputDirectory": ".",
   "functions": {
     "api/*.js": {
       "maxDuration": 30
     }
   },
-  "rewrites": [
-    {
-      "source": "/((?!api/|adguard-dns\\.mobileconfig|sitemap\\.xml|robots\\.txt).*)",
-      "destination": "/index.html"
-    }
-  ],
   "headers": [
     {
       "source": "/adguard-dns.mobileconfig",
