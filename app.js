@@ -43,9 +43,10 @@ function staticNote(l){ const v = typeof FIXTURE_LEAGUES!=='undefined' && FIXTUR
   return 'jadwal bawaan musim 2026/27'+(v && v.est ? ' (pasangan laga setelah '+new Date(v.estFrom+'T00:00:00Z').toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric'})+' adalah perkiraan)' : ''); }
 /* Piala domestik: dari cups.js (manual, tanpa API) */
 const CUP_LIST = typeof CUPS!=='undefined' ? CUPS : [];
+const CUP_SLUG = {'Carabao Cup':'soccer/eng.league_cup','FA Cup':'soccer/eng.fa','Copa del Rey':'soccer/esp.copa_del_rey','Supercopa de España':'soccer/esp.super_cup','Coppa Italia':'soccer/ita.coppa_italia','Supercoppa Italiana':'soccer/ita.super_cup','DFB Pokal':'soccer/ger.dfb_pokal','Franz Beckenbauer Supercup':'soccer/ger.super_cup','Coupe de France':'soccer/fra.coupe_de_france','Trophée des Champions':'soccer/fra.super_cup'};
 CUP_LIST.forEach(c=>c.m.forEach(row=>{
   const [w,a,b] = row.split('|'), tba = w.length===10;
-  MATCHES.push({id:++_id,s:'bola',l:c.l,r:c.r,t:b?a+' vs '+b:a,tba,u:'',at:Date.parse(tba ? w+'T12:00:00Z' : w.replace(' ','T')+':00'+c.z),d:(tba?12:2.5)*36e5});
+  MATCHES.push({id:++_id,p:CUP_SLUG[c.l],s:'bola',l:c.l,r:c.r,t:b?a+' vs '+b:a,tba,u:'',at:Date.parse(tba ? w+'T12:00:00Z' : w.replace(' ','T')+':00'+c.z),d:(tba?12:2.5)*36e5});
 }));
 const LEAGUES = {
  bola:['Premier League','La Liga','Serie A','Bundesliga','Ligue 1','Liga Champions','Liga Europa','Liga Konferensi','Super League','MLS','Saudi Pro League','Eredivisie','Liga Portugal','Super Lig Turki','Brasileirao','Liga Argentina','Liga MX','J1 League','A-League','Championship',...CUP_LIST.map(c=>c.l)],
@@ -355,17 +356,39 @@ const STOP = new Set(['fc','afc','cf','sc','club','the','de','city','united','re
 const tok = n => String(n).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9 ]/g,' ').split(/\s+/).filter(Boolean).map(w=>w==='man'?'manchester':w==='utd'?'united':w);
 const sameTeam = (a,b) => { const ta=tok(a), tb=tok(b); if(ta.join(' ')===tb.join(' ')) return true;
   const ka=ta.filter(w=>w.length>=4&&!STOP.has(w)), kb=tb.filter(w=>w.length>=4&&!STOP.has(w)); return ka.some(w=>kb.includes(w)); };
-function blogLink(x){
-  const p = x.t.split(' vs '); if(p.length!==2) return '';
-  const hit = SHEET_MATCHES.find(b => b.u && Math.abs(b.at-x.at)<36e5*30 && (()=>{ const q=b.t.split(' vs '); return q.length===2 && ((sameTeam(p[0],q[0]) && sameTeam(p[1],q[1])) || (sameTeam(p[0],q[1]) && sameTeam(p[1],q[0]))); })());
-  return hit ? hit.u : '';
+function blogHit(x){
+  const p = x.t.split(' vs '); if(p.length!==2) return null;
+  return SHEET_MATCHES.find(b => b.u && Math.abs(b.at-x.at)<36e5*30 && (()=>{ const q=b.t.split(' vs '); return q.length===2 && ((sameTeam(p[0],q[0]) && sameTeam(p[1],q[1])) || (sameTeam(p[0],q[1]) && sameTeam(p[1],q[0]))); })()) || null;
 }
-function openPlayer(id){
-  const x = MATCHES.find(v=>v.id===id); if(!x) return;
+function blogLink(x){ const h = blogHit(x); return h ? h.u : ''; }
+/* Daftar server untuk satu laga (dari blog); kalau cuma ada satu link, langsung dibuka tanpa menu */
+function serversOf(x){
+  const h = x.v ? x : blogHit(x);
+  return h && h.v && h.v.length ? h.v : [];
+}
+function openLink(x,u){
   history.unshift({t:x.t,l:x.l,s:x.s,ts:Date.now()});
   history = history.slice(0,100); store.set('history',history);
-  const u = linkOf(x);
   if(u) window.open(u,'_blank','noopener');
+}
+function pickServer(x,list){
+  closeServers();
+  const d = document.createElement('div'); d.id = 'srv';
+  d.innerHTML = `<div class="srv-box" role="dialog" aria-label="Pilih server"><div class="srv-head"><b>Pilih server</b><button class="srv-x" aria-label="Tutup">✕</button></div>
+    <p class="muted small">${esc(x.t)}</p>
+    <div class="srv-list">${list.map((v,i)=>`<button class="srv-i" data-i="${i}"><span class="srv-n">${i+1}</span>${esc(v.n)}</button>`).join('')}</div></div>`;
+  d.addEventListener('click',e=>{
+    if(e.target===d || e.target.closest('.srv-x')) return closeServers();
+    const b = e.target.closest('.srv-i'); if(b){ const v = list[+b.dataset.i]; closeServers(); openLink(x,v.u); }
+  });
+  document.body.appendChild(d);
+}
+function closeServers(){ const d = document.getElementById('srv'); if(d) d.remove(); }
+function openPlayer(id){
+  const x = MATCHES.find(v=>v.id===id); if(!x) return;
+  const list = serversOf(x);
+  if(list.length>1) return pickServer(x,list);
+  openLink(x, list.length ? list[0].u : linkOf(x));
 }
 
 /* Super League: tampilkan dulu jadwal yang tersimpan dari kunjungan sebelumnya, lalu diperbarui di belakang layar */
@@ -583,6 +606,10 @@ function sportOf(r){
   if(/voli|volley|badminton|tenis|tennis|futsal|rugby|cricket|baseball/.test(t)) return null;
   return 'bola';
 }
+function allLinks(raw){
+  let ls = []; try{ ls = typeof raw==='string' ? JSON.parse(raw||'[]') : (raw||[]); }catch(e){}
+  return ls.filter(l=>l && l.url).map(l=>({n:String(l.text||'').trim()||'Server',u:l.url}));
+}
 function freeLink(raw){
   let ls = []; try{ ls = typeof raw==='string' ? JSON.parse(raw||'[]') : (raw||[]); }catch(e){}
   ls = ls.filter(l=>l && l.url);
@@ -605,19 +632,30 @@ function rowToMatch(r){
   const cat = String(r.category||'').trim(), pm = cat.match(/\(([^)]+)\)\s*$/);
   const t1 = String(r.team1||'').trim(), t2 = String(r.team2||'').trim();
   const title = (t1&&t2) ? t1+' vs '+t2 : String(r.title||t1||t2).trim(); if(!title) return null;
-  return {s:k,l:canonLeague((pm?cat.replace(pm[0],''):cat).trim()||'Lainnya',k),r:pm?pm[1]:'',t:title,tba:false,u:freeLink(r.links),at,d:(k==='basket'?2.5:k==='ufc'?3:2)*36e5};
+  return {s:k,l:canonLeague((pm?cat.replace(pm[0],''):cat).trim()||'Lainnya',k),r:pm?pm[1]:'',t:title,tba:false,u:freeLink(r.links),v:allLinks(r.links),at,d:(k==='basket'?2.5:k==='ufc'?3:2)*36e5};
+}
+let sheetWhy = '';
+async function fetchFeed(signal){
+  /* Utamakan proxy same-origin agar browser tidak terkena CORS dari blog. */
+  try{ const r = await fetch('/api/feed',{signal,headers:{'Accept':'application/json'}}); if(r.ok) return r; sheetWhy = 'proxy server: HTTP '+r.status; }
+  catch(e){ sheetWhy = 'proxy server: tidak bisa terhubung'; }
+  /* Cadangan langsung: tetap mendukung endpoint yang sudah mengizinkan CORS. */
+  try{ const r = await fetch(SHEET,{signal,headers:{'Accept':'application/json'}}); if(r.ok) return r; sheetWhy += ' | langsung: HTTP '+r.status; }
+  catch(e){ sheetWhy += ' | langsung: diblokir browser/CORS atau tidak ada internet'; }
+  throw sheetWhy;
 }
 async function loadSheet(){
-  const c = new AbortController(), to = setTimeout(()=>c.abort(),10000);
+  const c = new AbortController(), to = setTimeout(()=>c.abort(),12000);
   try{
-    let res; try{ res = await fetch(SHEET,{signal:c.signal}); }catch(e){ throw 'tidak bisa terhubung (diblokir browser/CORS atau tidak ada internet)'; }
-    if(!res.ok) throw 'server membalas HTTP '+res.status;
-    const j = await res.json(); const rows = Array.isArray(j) ? j : (j.data||j.rows||[]);
-    const ms = rows.map(rowToMatch).filter(Boolean); if(!ms.length) throw 'data terbaca tetapi tidak ada laga yang cocok';
-    SHEET_MATCHES = ms; syncBlog();
+    const res = await fetchFeed(c.signal);
+    let j; try{ j = await res.json(); }catch(e){ throw 'data bukan JSON yang valid'; }
+    const rows = Array.isArray(j) ? j : (j.data||j.rows||[]);
+    const ms = rows.map(rowToMatch).filter(Boolean);
+    if(!ms.length) throw 'data terbaca ('+rows.length+' baris) tetapi tidak ada laga yang cocok. Kolom pertama: '+Object.keys(rows[0]||{}).join(', ');
+    SHEET_MATCHES = ms; syncBlog(); sheetWhy = '';
     if(FROM_BLOG){ MATCHES.length = 0; Object.keys(LEAGUES).forEach(k=>LEAGUES[k]=[]); ms.forEach(x=>{ x.id=++_id; MATCHES.push(x); }); lastLive = Date.now(); }
     feedFail = false;
-  }catch(e){ if(FROM_BLOG && !lastLive){ feedFail = true; feedWhy = typeof e==='string' ? e : 'data bukan JSON yang valid'; } }
+  }catch(e){ sheetWhy = typeof e==='string' ? e : 'data bukan JSON yang valid'; if(FROM_BLOG && !lastLive){ feedFail = true; feedWhy = sheetWhy; } }
   finally{ clearTimeout(to); }
   softRender();
 }
