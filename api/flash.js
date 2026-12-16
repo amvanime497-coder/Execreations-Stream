@@ -23,7 +23,7 @@ const same = (a, b) => !!a && !!b && (a === b || (Math.min(a.length, b.length) >
 const hit = (n, ...names) => names.some(v => same(norm(v), n));
 
 async function findMatch(q) {
-  const home = norm(q.home), away = norm(q.away), at = +q.at || Date.now();
+  const home = norm(q.home), away = norm(q.away), at = +q.at || Date.now(), want = /^fs:/.test(q.id || '') ? q.id.slice(3) : '';
   const rs = await Promise.allSettled([0, -1, 1].map(d => feed(`f_1_${d}_7_en_1`)));
   if (rs.every(r => r.status === 'rejected')) throw new Error('daftar laga Flashscore: ' + rs[0].reason.message);
   let best = null, bd = 1e18;
@@ -33,8 +33,8 @@ async function findMatch(q) {
     for (const o of recs(r.value)) {
       if (o.ZA) { lg = o.ZA; continue; }
       if (!o.AA || !o.AE) continue;
-      const ok = (hit(home, o.AE, o.WM) && hit(away, o.AF, o.WN)) || (hit(home, o.AF, o.WN) && hit(away, o.AE, o.WM));
-      const dt = Math.abs((+o.AD || 0) * 1000 - at);
+      const ok = want ? o.AA === want : (hit(home, o.AE, o.WM) && hit(away, o.AF, o.WN)) || (hit(home, o.AF, o.WN) && hit(away, o.AE, o.WM));
+      const dt = want ? 0 : Math.abs((+o.AD || 0) * 1000 - at);
       if (ok && dt < 36e5 * 18 && dt < bd) { best = { ...o, lg, swap: !(hit(home, o.AE, o.WM)) }; bd = dt; }
     }
   }
@@ -42,6 +42,7 @@ async function findMatch(q) {
   return best;
 }
 
+async function lineupFeed(id) { let err; for (const p of ['df_lu_1_', 'df_li_1_']) { try { return { p, t: await feed(p + id) }; } catch (e) { err = e; } } throw err; }
 const img = p => p && /\.(png|svg|jpg|webp)$/i.test(p) ? 'https://static.flashscore.com/res/image/data/' + p : '';
 
 function incidents(t) {
@@ -85,11 +86,17 @@ module.exports = async (req, res) => {
   const q = req.query || Object.fromEntries(new URL(req.url, 'http://x').searchParams);
   try {
     let m;
-    if (/^fs:/.test(q.id || '')) { m = { AA: q.id.slice(3) }; }
-    else m = await findMatch(q);
+    try { m = await findMatch(q); } catch (e) { if (/^fs:/.test(q.id || '')) m = { AA: q.id.slice(3) }; else throw e; }
     const id = m.AA;
-    const [li, su, st] = await Promise.allSettled([feed('df_li_1_' + id), feed('df_sui_1_' + id), feed('df_st_1_' + id)]);
-    if (q.debug) { res.status(200).json({ match: m, lineups: li.value ? li.value.slice(0, 2500) : String(li.reason), incidents: su.value ? su.value.slice(0, 2500) : String(su.reason), stats: st.value ? st.value.slice(0, 1200) : String(st.reason) }); return; }
+    if (q.probe) {
+      const out = {};
+      for (const k of ['df_lu_1_', 'df_li_1_', 'df_lc_1_', 'df_ld_1_', 'df_ln_1_', 'df_ls_1_', 'df_lp_1_', 'df_pl_1_', 'df_fo_1_', 'df_pr_1_', 'dc_1_', 'df_hh_1_', 'df_os_1_']) {
+        try { const t = await feed(k + id); out[k] = t.length + ' | ' + t.slice(0, 350); } catch (e) { out[k] = 'x ' + e.message; }
+      }
+      res.status(200).json(out); return;
+    }
+    const [li, su, st] = await Promise.allSettled([lineupFeed(id), feed('df_sui_1_' + id), feed('df_st_1_' + id)]);
+    if (q.debug) { res.status(200).json({ match: { AA: m.AA, AE: m.AE, AF: m.AF, AB: m.AB, AC: m.AC, lg: m.lg }, lineups: li.value ? { feed: li.value.p, raw: li.value.t.slice(0, 4000) } : String(li.reason), incidents: su.value ? su.value.slice(0, 1500) : String(su.reason) }); return; }
     const now = Date.now(), ko = (+m.AD || 0) * 1000, ab = String(m.AB || '');
     const state = ab === '3' ? 'post' : ab === '2' ? 'in' : ko && now < ko - 6e4 ? 'pre' : ab === '1' ? 'pre' : 'in';
     const el = Math.floor((now - ko) / 6e4);
@@ -102,7 +109,7 @@ module.exports = async (req, res) => {
     const sw = !!m.swap, sc = (a, b) => state === 'pre' ? ['', ''] : [m[a] == null ? '' : String(m[a]), m[b] == null ? '' : String(m[b])];
     const [s1, s2] = sc('AG', 'AH');
     const teams = [{ name: m.AE || q.home, score: s1, logo: img(m.OA) }, { name: m.AF || q.away, score: s2, logo: img(m.OB) }];
-    let lus = li.status === 'fulfilled' ? lineups(li.value) : [null, null], evs = su.status === 'fulfilled' ? incidents(su.value) : [];
+    let lus = li.status === 'fulfilled' ? lineups(li.value.t) : [null, null], evs = su.status === 'fulfilled' ? incidents(su.value) : [];
     if (sw) { teams.reverse(); lus = lus.slice().reverse(); evs.forEach(e => { e.side = 1 - e.side; }); }
     res.setHeader('Cache-Control', 's-maxage=5, stale-while-revalidate=10');
     res.status(200).json({ id: 'fs:' + id, source: 'flashscore', now, clock, state, minute, detail: state === 'post' ? 'FT' : '', teams, lineups: lus, confirmed: true, events: evs, stats: st.status === 'fulfilled' ? stats(st.value) : [] });
