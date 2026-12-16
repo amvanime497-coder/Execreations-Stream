@@ -75,10 +75,34 @@ function srvDebug(){
   return `<p class="muted small">Data blog terbaca: ${b.length} laga, ${b.filter(r=>r.v&&r.v.length).length} punya server.${b.length?'':' Alasan: '+esc(typeof sheetWhy!=='undefined'&&sheetWhy||'masih memuat…')}</p>`
     + (rows.length?`<ul class="muted small">${rows.map(r=>`<li>${esc(r.t)} — ${r.v?r.v.length:0} server</li>`).join('')}</ul>`:'');
 }
+/* ---------- Link halaman laga di blog Tasriadi ----------
+   Pola: https://heylinktasriadibola2.blogspot.com/p/match3.html?slug=arosa-vs-atletico-madrid
+   Slug dibuat dari nama kedua tim (huruf kecil, tanpa aksen, dipisah tanda hubung). */
+const SRV_NAME = 'Link GRATIS (Tasriadi Bola)';
+function blogOrigin(){ try{ return new URL(BLOG_URL).origin; }catch(e){ return 'https://heylinktasriadibola2.blogspot.com'; } }
+function teamSlug(n){
+  let t = String(n||'').trim();
+  if(/^man\.?\s*city$/i.test(t)) t = 'Manchester City';
+  else if(/^man\.?\s*(utd|united)$/i.test(t)) t = 'Manchester United';
+  return t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/&/g,' and ').replace(/['’.]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+}
+function matchPageUrl(x){
+  const p = x.t.split(' vs '); if(p.length!==2) return '';
+  const a = teamSlug(p[0]), b = teamSlug(p[1]); if(!a || !b) return '';
+  return blogOrigin()+'/p/match3.html?slug='+a+'-vs-'+b;
+}
+
+/* Daftar server laga ini: dari data blog kalau ada; kalau tidak, halaman laga itu di blog (pola di atas) */
+function srvList(x){
+  let list = []; try{ list = serversOf(x) || []; }catch(e){}
+  if(list.length) return list;
+  const u = matchPageUrl(x);
+  return u ? [{n:SRV_NAME, u}] : [];
+}
 function renderSrv(){ try{ renderSrv0(); }catch(e){ console.error('renderSrv', e); } }
 function renderSrv0(){
   const el = $('#msrv'), pl = $('#mplayer'), x = matchX; if(!el || !x) return;
-  let list = []; try{ list = serversOf(x) || []; }catch(e){ list = []; }
+  const list = srvList(x), fromBlog = (()=>{ try{ return (serversOf(x)||[]).length>0; }catch(e){ return false; } })();
   const live = matchLast ? matchLast.state==='in' : isLive(x);
   const key = JSON.stringify(list.map(v=>v.u))+((typeof SHEET_MATCHES!=='undefined'&&SHEET_MATCHES.length)||0);
   if(el.dataset.k===key) return; el.dataset.k = key;
@@ -87,11 +111,11 @@ function renderSrv0(){
   if(pl){ pl.hidden = !list.length; if(!pl.hidden && !pl.dataset.on){ pl.dataset.on = '1'; pl.innerHTML = '<div class="mph">⚠️ Silakan pilih server yang tersedia di bawah ini ⚠️</div>'; } }
   el.innerHTML = list.length
     ? `<h2>Pilih server</h2><div class="srv-list">${list.map((v,i)=>`<button class="srv-i msrv-i${pl&&pl.dataset.cur==i?' on':''}" data-i="${i}"><span class="srv-n">${i+1}</span>${esc(v.n)}</button>`).join('')}</div>`
-    : `<p class="muted small">Server untuk laga ini belum ada di blog.${live?'':' Biasanya muncul menjelang kickoff.'}</p>${srvDebug()}`;
+    : `<p class="muted small">Link untuk laga ini belum tersedia.${live?'':' Biasanya muncul menjelang kickoff.'}</p>`;
 }
 /* Pilih server: selalu coba putar di iframe halaman ini, tanpa membuka tab baru. */
 function playServer(i){
-  const x = matchX, v = x && serversOf(x)[i], pl = $('#mplayer'); if(!v || !pl) return;
+  const x = matchX, v = x && srvList(x)[i], pl = $('#mplayer'); if(!v || !pl) return;
   let url; try { url = new URL(v.u, location.href); } catch(e) { return; }
   if(!['http:','https:'].includes(url.protocol)) return;
   if(pl.dataset.cur===String(i)) return;
