@@ -114,7 +114,7 @@ function startMatchPoll(x){
   const go = async () => {
     clearTimeout(matchTimer);
     const p = x.t.split(' vs ');
-    const url = `${x.l==='Championship' && /asia/i.test(x.r||'') ? '/api/flash' : '/api/match'}?s=${encodeURIComponent(x.s)}&home=${encodeURIComponent(p[0]||'')}&away=${encodeURIComponent(p[1]||'')}&at=${x.at}&p=${encodeURIComponent(leagueOf(x))}${id?'&id='+encodeURIComponent(id):''}`;
+    const url = `${(x.l==='Saudi Pro League' || (x.l==='Championship' && /asia/i.test(x.r||''))) ? '/api/flash' : '/api/match'}?s=${encodeURIComponent(x.s)}&home=${encodeURIComponent(p[0]||'')}&away=${encodeURIComponent(p[1]||'')}&at=${x.at}&p=${encodeURIComponent(leagueOf(x))}${id?'&id='+encodeURIComponent(id):''}`;
     let d = null, err = '';
     const c = new AbortController(), to = setTimeout(()=>c.abort(),15000);
     try{
