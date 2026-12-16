@@ -5,7 +5,7 @@ let matchSrv = null, matchX = null;
 let matchTimer = null, matchTick = null, matchToken = 0, matchGo = null, matchLast = null, matchSkew = 0;
 
 /* slug liga untuk sumber cadangan: dari laga itu sendiri, atau dicari lewat nama liga di FEEDS */
-function leagueOf(x){ if(x.p) return x.p; try{ const f = FEEDS.find(v=>v[0]===x.s && v[1]===x.l); return f ? f[3] : ''; }catch(e){ return ''; } }
+function leagueOf(x){ if(x.p) return x.p; try{ const f = (typeof FEEDS!=='undefined') && FEEDS.find(v=>v[0]===x.s && v[1]===x.l); return f ? f[3] : ''; }catch(e){ return ''; } }
 
 function stopMatchPoll(){ clearInterval(matchSrv); matchSrv = null; clearTimeout(matchTimer); clearInterval(matchTick); matchTimer = matchTick = null; matchLast = null; matchToken++; }
 
@@ -75,9 +75,11 @@ function srvDebug(){
   return `<p class="muted small">Data blog terbaca: ${b.length} laga, ${b.filter(r=>r.v&&r.v.length).length} punya server.${b.length?'':' Alasan: '+esc(typeof sheetWhy!=='undefined'&&sheetWhy||'masih memuat…')}</p>`
     + (rows.length?`<ul class="muted small">${rows.map(r=>`<li>${esc(r.t)} — ${r.v?r.v.length:0} server</li>`).join('')}</ul>`:'');
 }
-function renderSrv(){
+function renderSrv(){ try{ renderSrv0(); }catch(e){ console.error('renderSrv', e); } }
+function renderSrv0(){
   const el = $('#msrv'), pl = $('#mplayer'), x = matchX; if(!el || !x) return;
-  const list = serversOf(x);
+  let list = []; try{ list = serversOf(x) || []; }catch(e){ list = []; }
+  const live = matchLast ? matchLast.state==='in' : isLive(x);
   const key = JSON.stringify(list.map(v=>v.u))+((typeof SHEET_MATCHES!=='undefined'&&SHEET_MATCHES.length)||0);
   if(el.dataset.k===key) return; el.dataset.k = key;
   // Player dan pilihan server tetap ditampilkan selama link server tersedia,
@@ -102,7 +104,7 @@ function playServer(i){
 }
 function startMatchPoll(x){
   stopMatchPoll();
-  matchX = x; renderSrv(); matchSrv = setInterval(renderSrv,2000);
+  matchX = x; matchLast = null; renderSrv(); matchSrv = setInterval(renderSrv,2000);
   const tok = matchToken;
   /* Laga masih lama: belum ada skor/susunan pemain di sumber mana pun, jadi tidak perlu memanggil API */
   if(x.at - Date.now() > 2*864e5){
@@ -131,11 +133,19 @@ function startMatchPoll(x){
     id = x.sid = d.id;
     if(d.now) matchSkew = d.now - Date.now();
     const prev = matchLast; matchLast = d;
-    $('#mhead').innerHTML = mHead(x,d);
-    if(prev && (prev.teams[0].score!==d.teams[0].score || prev.teams[1].score!==d.teams[1].score)){ const n=$('#mhead .mnum'); if(n){ n.classList.add('flash'); } }
-    if(d.state==='in'){ clearInterval(matchTick); matchTick = setInterval(tickClock,1000); } else clearInterval(matchTick);
-    $('#mbody').dataset.ok = '1';
-    $('#mbody').innerHTML = mBody(d);
+    d.events = d.events || []; d.lineups = d.lineups || [null,null]; d.stats = d.stats || [];
+    try{
+      $('#mhead').innerHTML = mHead(x,d);
+      if(prev && (prev.teams[0].score!==d.teams[0].score || prev.teams[1].score!==d.teams[1].score)){ const n=$('#mhead .mnum'); if(n){ n.classList.add('flash'); } }
+      if(d.state==='in'){ clearInterval(matchTick); matchTick = setInterval(tickClock,1000); } else clearInterval(matchTick);
+      $('#mbody').dataset.ok = '1';
+      $('#mbody').innerHTML = mBody(d);
+    }catch(e){
+      console.error('render detail', e);
+      show(failBox('Gagal menampilkan data: '+(e && e.message || e)+'. Akan dicoba lagi otomatis.'));
+      matchTimer = setTimeout(go, 15000); return;
+    }
+    renderSrv();
     const noLU = !(d.lineups && (d.lineups[0]||d.lineups[1]));
     if(d.state!=='post' || noLU) matchTimer = setTimeout(go, d.state==='in' ? 10000 : d.state==='post' ? 120000 : 60000);
   };
