@@ -1,12 +1,13 @@
 /* Halaman detail laga: skor langsung + menit + susunan pemain + tombol Tonton.
    Data dari /api/match (server sendiri): SofaScore → API-Football (kalau ada kunci) → cadangan terakhir.
    Live: jam berjalan tiap detik (mm:ss), skor & kejadian diperbarui tiap 10 detik, gol memberi kilatan pada skor. */
+let matchSrv = null, matchX = null;
 let matchTimer = null, matchTick = null, matchToken = 0, matchGo = null, matchLast = null, matchSkew = 0;
 
 /* slug liga untuk sumber cadangan: dari laga itu sendiri, atau dicari lewat nama liga di FEEDS */
 function leagueOf(x){ if(x.p) return x.p; try{ const f = FEEDS.find(v=>v[0]===x.s && v[1]===x.l); return f ? f[3] : ''; }catch(e){ return ''; } }
 
-function stopMatchPoll(){ clearTimeout(matchTimer); clearInterval(matchTick); matchTimer = matchTick = null; matchLast = null; matchToken++; }
+function stopMatchPoll(){ clearInterval(matchSrv); matchSrv = null; clearTimeout(matchTimer); clearInterval(matchTick); matchTimer = matchTick = null; matchLast = null; matchToken++; }
 
 /* Jam pertandingan berjalan di browser (mm:ss), disinkronkan dengan waktu server */
 function liveClock(d){
@@ -30,6 +31,10 @@ function pageMatch(x){
     <a class="mback" href="#${esc(x.s)}">← Kembali</a>
     <div id="mhead">${mHead(x,null)}</div>
     <div id="mbody"><div class="empty">Memuat detail pertandingan…</div></div>
+    <section id="live-stream" aria-label="Live streaming">
+      <div id="msrv"></div>
+      <div id="mplayer" hidden></div>
+    </section>
     <button class="watch mwatch" data-id="${x.id}">Tonton ${esc(p[0]||'')}${p[1]?' vs '+esc(p[1]):''}</button>
   </div>`;
 }
@@ -62,9 +67,48 @@ function failBox(msg){
 }
 
 /* ---------- Ambil data dari /api/match ---------- */
+/* Daftar server dari blog, tampil langsung di halaman (diperbarui sampai data blog selesai dimuat) */
+/* Keterangan diagnosa: apa yang terbaca dari data blog */
+function srvDebug(){
+  const b = (typeof SHEET_MATCHES!=='undefined' && SHEET_MATCHES) || [];
+  const rows = b.filter(r=>/persija|madura|vs/i.test(r.t)).slice(0,6);
+  return `<p class="muted small">Data blog terbaca: ${b.length} laga, ${b.filter(r=>r.v&&r.v.length).length} punya server.${b.length?'':' Alasan: '+esc(typeof sheetWhy!=='undefined'&&sheetWhy||'masih memuat…')}</p>`
+    + (rows.length?`<ul class="muted small">${rows.map(r=>`<li>${esc(r.t)} — ${r.v?r.v.length:0} server</li>`).join('')}</ul>`:'');
+}
+function renderSrv(){
+  const el = $('#msrv'), pl = $('#mplayer'), x = matchX; if(!el || !x) return;
+  const list = serversOf(x);
+  const key = JSON.stringify(list.map(v=>v.u))+((typeof SHEET_MATCHES!=='undefined'&&SHEET_MATCHES.length)||0);
+  if(el.dataset.k===key) return; el.dataset.k = key;
+  // Player dan pilihan server tetap ditampilkan selama link server tersedia,
+  // tidak bergantung pada apakah API skor berhasil mengenali status LIVE.
+  if(pl){ pl.hidden = !list.length; if(!pl.hidden && !pl.dataset.on){ pl.dataset.on = '1'; pl.innerHTML = '<div class="mph">⚠️ Silakan pilih server yang tersedia di bawah ini ⚠️</div>'; } }
+  el.innerHTML = list.length
+    ? `<h2>Pilih server</h2><div class="srv-list">${list.map((v,i)=>`<button class="srv-i msrv-i${pl&&pl.dataset.cur==i?' on':''}" data-i="${i}"><span class="srv-n">${i+1}</span>${esc(v.n)}</button>`).join('')}</div>`
+    : `<p class="muted small">Server untuk laga ini belum ada di blog.${live?'':' Biasanya muncul menjelang kickoff.'}</p>${srvDebug()}`;
+}
+/* Pilih server: selalu coba putar di iframe halaman ini, tanpa membuka tab baru. */
+function playServer(i){
+  const x = matchX, v = x && serversOf(x)[i], pl = $('#mplayer'); if(!v || !pl) return;
+  let url; try { url = new URL(v.u, location.href); } catch(e) { return; }
+  if(!['http:','https:'].includes(url.protocol)) return;
+  if(pl.dataset.cur===String(i)) return;
+  pl.hidden = false;
+  pl.dataset.cur = i;
+  pl.innerHTML = `<iframe src="${esc(url.href)}" title="${esc(v.n)}" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen referrerpolicy="no-referrer"></iframe>
+    <div class="mpbar"><span>${esc(v.n)}</span><a href="${esc(url.href)}" target="_blank" rel="noopener noreferrer">Layar kosong? Buka di tab baru</a></div>`;
+  document.querySelectorAll('.msrv-i').forEach(b=>b.classList.toggle('on',+b.dataset.i===i));
+  pl.scrollIntoView({behavior:'smooth',block:'start'});
+}
 function startMatchPoll(x){
   stopMatchPoll();
+  matchX = x; renderSrv(); matchSrv = setInterval(renderSrv,2000);
   const tok = matchToken;
+  /* Laga masih lama: belum ada skor/susunan pemain di sumber mana pun, jadi tidak perlu memanggil API */
+  if(x.at - Date.now() > 2*864e5){
+    setTimeout(()=>{ if(tok===matchToken && $('#mbody')) $('#mbody').innerHTML = `<div class="empty">Pertandingan belum dimulai (${esc(fmtDay(x.at))}). Susunan pemain biasanya muncul sekitar 1 jam sebelum kickoff, lalu skor live dan statistik muncul saat laga berjalan.</div>`; },50);
+    return;
+  }
   const show = html => { if(tok===matchToken && $('#mbody') && !$('#mbody').dataset.ok) $('#mbody').innerHTML = html; };
   let id = x.sid || '';
   const go = async () => {
@@ -100,6 +144,17 @@ function startMatchPoll(x){
 }
 
 /* ---------- Isi: kejadian + susunan pemain ---------- */
+const STAT_ID = {'ball possession':'Penguasaan bola','possession':'Penguasaan bola','total shots':'Total tembakan','shots':'Total tembakan','shots on target':'Tembakan tepat sasaran','on goal':'Tembakan tepat sasaran','shots on goal':'Tembakan tepat sasaran','corner kicks':'Tendangan sudut','won corners':'Tendangan sudut','fouls':'Pelanggaran','yellow cards':'Kartu kuning','red cards':'Kartu merah','offsides':'Offside','passes':'Operan','total passes':'Operan','saves':'Penyelamatan','goalkeeper saves':'Penyelamatan','expected goals':'xG','expected_goals':'xG'};
+function statBox(d){
+  if(!d.stats || !d.stats.length) return d.state==='pre' ? '' : '<h2>Statistik pertandingan</h2><p class="muted small">Statistik belum tersedia dari sumber data.</p>';
+  const seen = new Set();
+  return '<h2>Statistik pertandingan</h2>' + d.stats.map(s=>{
+    const n = STAT_ID[String(s.n).toLowerCase()] || s.n; if(seen.has(n)) return ''; seen.add(n);
+    const h = parseFloat(s.h)||0, a = parseFloat(s.a)||0, w = h+a ? Math.round(h/(h+a)*100) : 50;
+    return `<div style="margin:10px 0"><div style="display:flex;justify-content:space-between"><b>${esc(s.h)}</b><span class="muted small">${esc(n)}</span><b>${esc(s.a)}</b></div>
+      <div style="height:5px;border-radius:3px;background:#777"><div style="height:5px;border-radius:3px;width:${w}%;background:#e50914"></div></div></div>`;
+  }).join('');
+}
 const lastName = n => { const t=(n||'').trim().split(/\s+/); return t.length>1 && t[t.length-1].length>2 ? t[t.length-1] : (n||''); };
 
 function pitch(L){
@@ -127,7 +182,8 @@ function mBody(d){
   };
   const note = d.confirmed===false && (d.lineups[0]||d.lineups[1]) ? '<p class="muted small">Susunan pemain masih prediksi, belum resmi.</p>' : '';
   const src = d.source==='ileague' ? '<p class="muted small">Sumber data: situs resmi I.League.</p>' : '';
-  return `${ev}<h2>Susunan pemain</h2>${note}<div class="mlus">${col(0)}${col(1)}</div>${src}`;
+  return `${ev}${statBox(d)}<h2>Susunan pemain</h2>${note}<div class="mlus">${col(0)}${col(1)}</div>${src}`;
 }
 
 document.addEventListener('click',e=>{ if(e.target.id==='mretry' && matchGo){ e.target.disabled=true; e.target.textContent='Memuat…'; matchGo(); setTimeout(()=>{ if(e.target.isConnected){ e.target.disabled=false; e.target.textContent='Coba lagi'; } },4000); } });
+document.addEventListener('click',e=>{ const b = e.target.closest('.msrv-i'); if(b && matchX) playServer(+b.dataset.i); });
